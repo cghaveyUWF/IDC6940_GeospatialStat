@@ -1,14 +1,20 @@
 ---
 title: "Class-Conditional Conformal Prediction for Imbalanced Multi-Label Land Cover Classification"
+title-slide-attributes:
+  data-background-image: background.png
+  data-background-size: cover
+  data-background-opacity: "0.2"
 author: "Colin Havey (Advisor: Dr. Cohen)"
 date: '`r Sys.Date()`'
 format:
-  revealjs
+  revealjs:
+    slide-number: true
 course: Capstone Projects in Data Science
 bibliography: references.bib # file contains bibtex for references
 #always_allow_html: true # this allows to get PDF with HTML features
 self-contained: true
-execute: 
+execute:
+  echo: false
   warning: false
   message: false
 editor: 
@@ -16,61 +22,241 @@ editor:
     wrap: 72
 ---
 
+```{r}
+#| include: false
+library(dplyr)
+library(ggplot2)
+
+summ <- read.csv("outputs/conformal_summary.csv", check.names = FALSE)
+reps <- read.csv("outputs/conformal_reps.csv", check.names = FALSE)
+full_counts <- read.csv("outputs/full_class_counts.csv", check.names = FALSE) |>
+  rename(Class = labels) |>
+  left_join(read.csv("outputs/class_counts.csv", check.names = FALSE), by = "Class")
+
+s90 <- summ |> filter(alpha == 0.10) |> arrange(train_n)
+set_sizes <- reps |> distinct(rep, alpha, set_size) |>
+  group_by(alpha) |> summarise(set_size = mean(set_size))
+
+# Wrap long class names on axis labels
+wrap <- function(x) vapply(x, function(s) paste(strwrap(s, 35), collapse = "\n"), "")
+```
+
 ## Convolutional Neural Networks
 
--   Deep learning models designed for grid-like data, such as images
--   Layers of small filters detect simple patterns (edges, textures),
-    then combine them into progressively more complex ones
--   Filters are learned from data rather than hand-designed
+:::: columns
+
+::: {.column width="50%"}
+- Deep learning models designed for grid-like data, such as images
+- Layers of small filters detect simple patterns (edges, textures), then combine them into progressively more complex ones
+- Filters are learned from data rather than hand-designed
+:::
+
+::: {.column width="50%"}
+![Source: neurohive.io](cnn.gif){fig-align="center"}
+:::
+
+::::
 
 ## Applications of CNNs
 
-:::: columns
--   Facial recognition (smartphones, video surveillance)
--   Vehicle cameras (pedestrians, traffic lights, other vehicles)
--   Medical imaging (X-rays, MRI, CT scans)
--   Handwriting recognition
--   **Remote sensing:** (environmental monitoring, object detection,
-    and **land cover classification**)
-::::
+- Facial recognition (smartphones, video surveillance)
+- Vehicle cameras (pedestrians, traffic lights, other vehicles)
+- Medical imaging (X-rays, MRI, CT scans)
+- Handwriting recognition
+- **Remote sensing** (environmental monitoring, object detection, and **land cover classification**)
 
 ## Land cover classification
 
 :::: columns
--   Sentinel-2 images nearly all of Earth's land surface every few
-    days in 13 spectral bands
--   Far more imagery than can be labeled by hand
--   CNNs are the standard model for land cover classification
--   Filters capture field boundaries and shorelines, using every
-    spectral band, not only visible color
+::: {.column width="55%"}
+- Sentinel-2 images nearly all of Earth's land surface every few days in 13 spectral bands
+- Far more imagery than can be labeled by hand
+- CNNs are the standard model for land cover classification
+- Filters capture field boundaries and shorelines, using every spectral band, not only visible color
+:::
+
+::: {.column width="45%"}
+![Source: sentinels.copernicus.eu](sentinel2.jpg)
+:::
 ::::
 
 ## Dataset: BigEarthNet
 
-:::: columns
--   Widely used benchmark, released in 2019 [@8900532]
--   Over half a million Sentinel-2 patches from 10 European countries
--   Each patch: 1.2 × 1.2 km and 12 spectral bands
--   Multi-label: a patch can contain several of 19 land cover
-    classes at once
--   v2.0 (used here): improved atmospheric correction, updated
-    labels, and a geographic train / validation / test split
-    [@clasen2025reben]
-::::
+- Widely used benchmark, released in 2019 [@8900532]
+- Over half a million Sentinel-2 patches from 10 European countries
+- Each patch: 1.2 × 1.2 km and 12 spectral bands
+- Multi-label: a patch can contain several of 19 land cover classes at once
+- v2.0 (used here): improved atmospheric correction, updated labels, and a geographic train / validation / test split [@clasen2025reben]
+
 
 ## The Problem
 
--   CNNs give one prediction per class, with a confidence score that
-    is often unreliable [@guo2017calibration]
--   Matters most for rare classes: "Beaches, dunes, sands" appears
-    about **140 times** less often than "Arable land"
+- CNNs give one prediction per class, with a confidence score that is often unreliable [@guo2017calibration]
+- Matters most for rare classes: "Beaches, dunes, sands" appears about **140 times** less often than "Arable land"
 
 ## Conformal Prediction
 
--   Replaces a single prediction with a **prediction set**
--   Works for any sample size and any model that outputs scores;
-    assumes only exchangeability
--   This project: class-conditional conformal prediction on a CNN
-    trained on a stratified subset of BigEarthNet v2.0
+- Replaces a single prediction with a **prediction set**
+- Works for any sample size and any model that outputs scores; assumes only exchangeability
+- Guarantees each true class is in the set a chosen percentage of the time (e.g., 90%)
+- This project: class-conditional conformal prediction on a CNN trained on a stratified subset of BigEarthNet v2.0
+    
+## Research Questions
 
-## References
+1. Do prediction sets achieve their target coverage for every land cover class?
+2. How large are the prediction sets, and how much does each class contribute to them?
+3. Is uncertainty related to how frequently a class appears in the dataset?
+
+## Model
+
+- Input: a 120 × 120 patch with 12 spectral bands
+- A small CNN: four convolutional blocks with 32, 64, 128, and 256 filters
+- Output: 19 independent probabilities, one per land cover class
+- Binary cross-entropy loss, Adam optimizer, early stopping on the validation set
+- 397,811 parameters, implemented in R with keras3 and TensorFlow
+
+## Class-Conditional Conformal Prediction
+
+1. Randomly split the test patches into a **calibration** half and an **evaluation** half
+2. For each class, score the calibration patches that truly contain it: $s = 1 - \hat{p}$
+3. Set each class's threshold $\hat{q}_k$ so that 90% of its scores fall at or below it
+4. Include class $k$ in a patch's prediction set if $\hat{p}_k \ge 1 - \hat{q}_k$
+5. Repeat over 100 random splits and average; repeat at 80% and 95%
+    target coverage
+
+## Evaluation Measures {.smaller}
+
+| Measure | What it asks |
+|--|--|
+| Coverage | Of patches containing a class, how many had it in their set? |
+| Coverage variability | How much does coverage vary across the 100 splits? |
+| Set size | How many classes are in each prediction set? |
+| Minimum inclusion probability | How low is the bar for a class to enter a set? |
+| False inclusion rate | How often is a class in sets where it is absent? |
+
+- Each measure compared with class frequency using Spearman rank
+    correlation (significance level 0.05)
+
+## Data and Sampling
+
+- 480,038 Sentinel-2 patches after removing snow, cloud, and shadow
+- Official geographic train, validation, and test split
+- Stratified subset: up to 500 training, 100 validation, and 400
+    test patches per class
+- Final subset: **18,065 patches** (9,293 training, 1,885
+    validation, 6,887 test)
+
+## Class Imbalance {.smaller}
+
+```{r}
+#| fig-height: 5.2
+full_counts |>
+  tidyr::pivot_longer(c(Full, Train), names_to = "Set", values_to = "n") |>
+  mutate(Set = recode(Set, Full = "Full dataset", Train = "Training subset"),
+         Class = reorder(Class, n, max)) |>
+  ggplot(aes(n, Class, colour = Set)) +
+  geom_point(size = 2.5) +
+  scale_x_log10(labels = scales::comma) +
+  scale_y_discrete(labels = wrap) +
+  labs(x = "Patches containing the class (log scale)", y = NULL, colour = NULL) +
+  theme_minimal(base_size = 10) +
+  theme(legend.position = "bottom")
+```
+
+- Stratified sampling narrowed the gap from **~140-fold** in the full dataset to **~7-fold** in the training subset
+
+## Classification Performance
+
+- Training stopped after 12 epochs (best at epoch 7)
+- Macro-averaged F1: **0.51** (every class weighted equally)
+- Micro-averaged F1: **0.57** (dominated by common classes)
+- The gap shows weaker performance on rare classes
+
+## Coverage by Class {.smaller}
+
+```{r}
+#| fig-height: 4.8
+s90 |>
+  mutate(class = reorder(class, train_n)) |>
+  ggplot(aes(coverage, class)) +
+  geom_vline(xintercept = 0.9, linetype = "dashed", colour = "grey50") +
+  geom_linerange(aes(xmin = coverage - coverage_sd, xmax = coverage + coverage_sd)) +
+  geom_point(size = 2.5) +
+  scale_y_discrete(labels = wrap) +
+  labs(x = "Coverage (mean ± 1 SD across 100 splits); rarest classes at bottom",
+       y = NULL) +
+  theme_minimal(base_size = 10)
+```
+
+- Every class averaged **89.7% to 90.9%** coverage
+
+## Prediction Set Size
+
+```{r}
+#| fig-height: 4.2
+ggplot(set_sizes, aes(factor(paste0((1 - alpha) * 100, "%")), set_size)) +
+  geom_col(width = 0.6) +
+  geom_text(aes(label = round(set_size, 1)), vjust = -0.4) +
+  labs(x = "Target coverage", y = "Average set size (of 19 classes)") +
+  theme_minimal()
+```
+
+- A stronger guarantee means larger, less specific sets: at 90%, about half of all classes
+
+## Inclusion Thresholds
+
+```{r}
+#| fig-height: 4.2
+highlight <- c("Beaches, dunes, sands", "Coastal wetlands", "Marine waters", "Arable land")
+ggplot(s90, aes(train_n, min_prob)) +
+  geom_point(size = 2.5) +
+  geom_text(data = subset(s90, class %in% highlight),
+            aes(label = class,
+                hjust = ifelse(train_n < median(s90$train_n), 0, 1)),
+            vjust = -0.8, size = 3.5) +
+  scale_x_log10() +
+  scale_y_continuous(labels = scales::percent) +
+  labs(x = "Training patches containing the class (log scale)",
+       y = "Minimum inclusion probability") +
+  theme_minimal()
+```
+
+- "Beaches, dunes, sands" enters a set at **0.3%** probability, so
+    it appears in **77%** of sets where it is absent
+
+## Class Frequency and Uncertainty {.smaller}
+
+| Measure | Correlation | p-value | Significant? |
+|--|--|--|--|
+| Minimum inclusion probability | 0.68 | 0.001 | Yes |
+| Coverage variability | −0.94 | < 0.001 | Yes |
+| Average coverage | 0.16 | 0.514 | No |
+| False inclusion rate | 0.27 | 0.260 | No |
+
+- Class frequency affects how the guarantee is achieved, not
+    whether it is achieved
+
+## Conclusions
+
+1.  Coverage held for every class, rare and common alike
+2.  Prediction sets were large (9.3 of 19 classes), and some classes,
+    such as "Beaches, dunes, sands," inflated them far more than others
+3.  Rare classes needed much lower probabilities to enter a set and
+    had much less stable coverage
+
+For a rare class, the guarantee is correct **on average** but less
+dependable in any **single** calibration.
+
+## Limitations and Future Work
+
+- A small CNN trained on a CPU, using a subset of the data
+- Stratified sampling reduced the imbalance from \~140-fold to \~7-fold
+- The rarest classes' test patches were already fully used, so more data would not add calibration examples for them
+- Future work: **clustered conformal prediction**, which pools calibration data across similar classes [@ding2023class]
+
+## References {.smaller .scrollable}
+
+::: {#refs}
+:::
+
+Title slide image: eod-grss-ieee.com

@@ -299,13 +299,18 @@ classes, with fewer than 80 calibration patches each, had the most
 variable coverage.
 
 ```{r}
-#| label: fig-coverage-sd
-#| fig-cap: "Variability of class coverage across 100 calibration splits, by number of calibration patches (log scale), at 90% target coverage."
-ggplot(s90, aes(n_cal, coverage_sd)) +
+#| label: fig-coverage-class
+#| fig-cap: "Average coverage for each class across 100 calibration splits at 90% target coverage, with bars showing ±1 standard deviation. The dashed line marks the 90% target. Classes are ordered by training frequency, rarest at the bottom."
+#| fig-height: 7
+s90 |>
+  mutate(class = reorder(class, train_n)) |>
+  ggplot(aes(coverage, class)) +
+  geom_vline(xintercept = 0.9, linetype = "dashed", colour = "grey50") +
+  geom_linerange(aes(xmin = coverage - coverage_sd, xmax = coverage + coverage_sd)) +
   geom_point(size = 2.5) +
-  scale_x_log10() +
-  labs(x = "Calibration patches containing the class",
-       y = "Coverage standard deviation") +
+  scale_y_discrete(labels = function(x) vapply(x, function(s)
+    paste(strwrap(s, 40), collapse = "\n"), "")) +
+  labs(x = "Coverage (mean ± 1 SD across 100 splits)", y = NULL) +
   theme_minimal()
 ```
 
@@ -345,6 +350,7 @@ ggplot(s90, aes(train_n, min_prob)) +
                 hjust = ifelse(train_n < median(s90$train_n), 0, 1)),
             vjust = -0.8, size = 3) +
   scale_x_log10() +
+  scale_y_continuous(labels = scales::percent) +
   labs(x = "Training patches containing the class",
        y = "Minimum inclusion probability") +
   theme_minimal()
