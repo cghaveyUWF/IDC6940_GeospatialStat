@@ -5,7 +5,7 @@ title-slide-attributes:
   data-background-size: cover
   data-background-opacity: "0.2"
 author: "Colin Havey (Advisor: Dr. Cohen)"
-date: '`r Sys.Date()`'
+date: "December 1, 2026"
 format:
   revealjs:
     slide-number: true
